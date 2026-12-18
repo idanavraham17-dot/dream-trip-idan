@@ -205,12 +205,31 @@
   }
   window.dtSignOut = async () => { if (sb) await sb.auth.signOut(); localStorage.removeItem(LSK.cache); localStorage.removeItem(LSK.outbox); await idb.del(LSK.cache); await idb.del(LSK.outbox); location.reload(); };
 
+  /* ---------- ask Claude: Supabase Edge Function "trip-chat" (keeps the Anthropic key on the server) ---------- */
+  async function sample(input, opts = {}) {
+    const { data } = await sb.auth.getSession();
+    const token = data && data.session && data.session.access_token;
+    if (!token) throw { code: 'not_granted', message: 'צריך להתחבר כדי לשאול את Claude' };
+    const messages = typeof input === 'string' ? [{ role: 'user', content: input }] : input;
+    let r;
+    try {
+      r = await fetch(CFG.supabaseUrl + '/functions/v1/trip-chat', { method: 'POST', signal: opts.signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: CFG.supabaseKey },
+        body: JSON.stringify({ messages, system: opts.system || '', webSearch: !!opts.webSearch, location: opts.location || null }) });
+    } catch (e) { throw { code: 'network', message: 'אין חיבור לאינטרנט' }; }
+    let j = {}; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) throw { code: r.status === 404 ? 'not_configured' : r.status === 429 ? 'rate_limited' : 'error', message: j.error || ('שגיאה ' + r.status) };
+    return { text: j.text || '', sources: j.sources || [], truncated: !!j.truncated };
+  }
+  sample.limits = async () => ({ webSearch: true, images: false });
+
   /* ---------- the window.claude.use shim the app already calls ---------- */
   let dbReady = null;
   window.claude = {
     async use(cap) {
       if (cap === 'downloads') return downloads;
       if (!configured) return null;
+      if (cap === 'sample') return sample;
       if (cap === 'assets') { const s = await (dbReady || (dbReady = session())); return s || cache.size ? assets : null; }
       if (cap === 'db') {
         await hydrate;
