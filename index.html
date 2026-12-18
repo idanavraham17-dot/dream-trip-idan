@@ -1096,6 +1096,9 @@ html.noscroll,html.noscroll body{overflow:hidden}
 .ch-empty{margin:auto;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;opacity:.8;max-width:280px}
 .ch-empty svg{width:34px;height:34px;color:var(--accent)}
 .ch-empty span{font-size:13.5px;opacity:.8}
+.ch-recent{display:flex;flex-direction:column;gap:6px;margin-top:18px}.ch-recent>span{font-size:12.5px;opacity:.7}
+.ch-recent button{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border-radius:12px;background:color-mix(in srgb,var(--fg) 6%,transparent);font-size:14px}.ch-recent svg{width:15px;height:15px;opacity:.6;flex:none}
+.ch-recent button:focus-visible{outline:3px solid var(--accent)}
 .chm{max-width:92%;padding:10px 12px;border-radius:16px;font-size:14.5px;line-height:1.55}
 .chm p{margin:0}
 .chm.me{align-self:flex-start;background:var(--accent);color:var(--on-accent);border-end-start-radius:6px;white-space:pre-wrap}
@@ -3252,13 +3255,42 @@ function chRender(){
   el.querySelector('.ch-where').innerHTML = `<i data-lucide="map-pin"></i>${esc(s.he)}${CH.useGps ? ' · לפי המיקום שלכם' : ''}`;
   el.querySelector('#chStop').value = CH.stop;
   el.querySelector('#chGps').checked = CH.useGps;
+  if (CH_HANDOFF){
+    const recent = CH.msgs.filter(m => m.role === 'user').slice(0, 6);
+    log.innerHTML = `<div class="ch-empty"><i data-lucide="sparkles"></i><b>מה בא לכם עכשיו?</b><span>כתבו מה אתם מחפשים. האפליקציה תוסיף את היעד, השעה המקומית והמיקום שלכם, ותפתח את Claude עם השאלה מוכנה.</span></div>
+      ${recent.length ? `<div class="ch-recent"><span>שאלתם לאחרונה:</span>${recent.map(m => `<button type="button" data-chsug="${esc(m.content)}"><i data-lucide="history"></i>${esc(m.content)}</button>`).join('')}</div>` : ''}`;
+    el.querySelector('.ch-sug').innerHTML = CH_SUG.map(([ic, t]) => `<button type="button" data-chsug="${esc(t)}"><i data-lucide="${ic}"></i>${esc(t)}</button>`).join('');
+    el.querySelector('[data-chnew]').hidden = true; el.querySelector('.ch-send').innerHTML = '<i data-lucide="external-link"></i>'; el.querySelector('.ch-send').setAttribute('aria-label', 'פתיחה ב-Claude');
+    icons(); return;
+  }
   log.innerHTML = CH.msgs.length ? CH.msgs.map(chMsgHTML).join('') + (CH.busy ? '<div class="chm bot typing" aria-label="Claude מחפש"><i></i><i></i><i></i><span>מחפש מקומות פתוחים עכשיו…</span></div>' : '')
     : `<div class="ch-empty"><i data-lucide="sparkles"></i><b>מה בא לכם עכשיו?</b><span>כתבו מה אתם מחפשים, ו-Claude יחפש מקומות פתוחים לידכם.</span></div>`;
   el.querySelector('.ch-sug').innerHTML = CH_SUG.map(([ic, t]) => `<button type="button" data-chsug="${esc(t)}"><i data-lucide="${ic}"></i>${esc(t)}</button>`).join('');
   el.querySelector('.ch-send').disabled = CH.busy; icons(); log.scrollTop = log.scrollHeight;
 }
+const CH_HANDOFF = !!window.DT_CONFIG;
+function chHandoffPrompt(s, gps, text){
+  const where = CH_CITY[s.id] || s.en;
+  return `אני ולורן (זוג ישראלי צעיר שאוהב טרקים, אקסטרים, אוכל טוב וחיי לילה) נמצאים עכשיו ב${s.he} (${where}).
+השעה המקומית: ${chLocalTime(s)}, ${new Date().toLocaleDateString('he-IL')}.
+${gps ? `המיקום שלנו בקירוב: ${gps[0]}, ${gps[1]} (https://www.google.com/maps?q=${gps[0]},${gps[1]})` : `אנחנו באזור המרכז של ${s.he}.`}
+
+מה אנחנו מחפשים: ${text}
+
+תחפש באינטרנט ותמליץ על עד 5 מקומות שפתוחים עכשיו ויש להם ביקורות טובות ועדכניות. לכל מקום: שם, למה זה מתאים לנו, מחיר משוער, מרחק מאיתנו, שעות פתיחה וקישור לגוגל מפות. אל תמציא מקומות, ואם אתה לא בטוח במשהו תגיד. ענה בעברית פשוטה.`;
+}
+async function chHandoff(text){
+  const s = chStop(); const w = window.open('', '_blank');
+  const gps = await chGps(), q = chHandoffPrompt(s, gps, text);
+  try { await navigator.clipboard.writeText(q); } catch(e){}
+  const url = 'https://claude.ai/new?q=' + encodeURIComponent(q);
+  if (w) w.location.href = url; else location.href = url;
+  CH.msgs = [{ role:'user', content:text }].concat(CH.msgs.filter(m => m.role === 'user' && m.content !== text)).slice(0, 6); chSave(); chRender();
+  toast('פתחתי את Claude. אם השאלה לא מופיעה שם, היא מועתקת: פשוט הדביקו');
+}
 async function chAsk(text){
   text = String(text || '').trim(); if (!text || CH.busy) return;
+  if (CH_HANDOFF) return chHandoff(text);
   CH.msgs.push({ role:'user', content:text }); CH.busy = true; chRender();
   const s = chStop(), stopId = s.id;
   try {
